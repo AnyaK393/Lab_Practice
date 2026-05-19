@@ -1,78 +1,121 @@
 #include <iostream>
-#include <thread>
-#include <mutex>
-#include <condition_variable>
+#include <pthread.h>
+#include <unistd.h>
 
 using namespace std;
 
-mutex mtx;
-condition_variable cv;
+int data = 0;          // Shared data
+int readCount = 0;     // Number of readers currently reading
 
-int readCount = 0;
-bool writing = false;
-int data = 0;
+pthread_mutex_t mtx;   // Protects readCount
+pthread_mutex_t wrt;   // Controls writer access
 
 // Reader Function
-void reader(int id) {
+void* reader(void* arg) {
 
-    unique_lock<mutex> lock(mtx);
+    int id = *(int*)arg;
 
-    // Wait if writer is writing
-    cv.wait(lock, [] {
-        return !writing;
-    });
+    while(true) {
 
-    readCount++;
+        // Entry Section
+        pthread_mutex_lock(&mtx);
 
-    lock.unlock();
+        readCount++;
 
-    // Reading Section
-    cout << "Reader " << id
-         << " is reading data = "
-         << data << endl;
+        // First reader blocks writer
+        if(readCount == 1) {
 
-    lock.lock();
+            pthread_mutex_lock(&wrt);
+        }
 
-    readCount--;
+        pthread_mutex_unlock(&mtx);
 
-    if(readCount == 0) {
-        cv.notify_all();
+        // Critical Section (Reading)
+        cout << "Reader "
+             << id
+             << " is reading data = "
+             << data << endl;
+
+        sleep(1);
+
+        // Exit Section
+        pthread_mutex_lock(&mtx);
+
+        readCount--;
+
+        // Last reader allows writer
+        if(readCount == 0) {
+
+            pthread_mutex_unlock(&wrt);
+        }
+
+        pthread_mutex_unlock(&mtx);
+
+        sleep(1);
     }
+
+    pthread_exit(NULL);
 }
 
 // Writer Function
-void writer(int id) {
+void* writer(void* arg) {
 
-    unique_lock<mutex> lock(mtx);
+    int id = *(int*)arg;
 
-    // Wait until no readers/writer
-    cv.wait(lock, [] {
-        return readCount == 0 && !writing;
-    });
+    while(true) {
 
-    writing = true;
+        // Writer enters
+        pthread_mutex_lock(&wrt);
 
-    // Writing Section
-    data++;
+        // Critical Section (Writing)
+        data++;
 
-    cout << "Writer " << id
-         << " is writing data = "
-         << data << endl;
+        cout << "Writer "
+             << id
+             << " is writing data = "
+             << data << endl;
 
-    writing = false;
+        sleep(2);
 
-    cv.notify_all();
+        // Writer exits
+        pthread_mutex_unlock(&wrt);
+
+        sleep(1);
+    }
+
+    pthread_exit(NULL);
 }
 
 int main() {
 
-    thread r1(reader, 1);
-    thread r2(reader, 2);
-    thread w1(writer, 1);
+    pthread_t r1, r2, w1;
 
-    r1.join();
-    r2.join();
-    w1.join();
+    int id1 = 1;
+    int id2 = 2;
+    int id3 = 1;
+
+    // Initialize mutexes
+    pthread_mutex_init(&mtx, NULL);
+    pthread_mutex_init(&wrt, NULL);
+
+    // Create Threads
+    pthread_create(&r1, NULL, reader, &id1);
+
+    pthread_create(&r2, NULL, reader, &id2);
+
+    pthread_create(&w1, NULL, writer, &id3);
+
+    // Wait for threads
+    pthread_join(r1, NULL);
+
+    pthread_join(r2, NULL);
+
+    pthread_join(w1, NULL);
+
+    // Destroy mutexes
+    pthread_mutex_destroy(&mtx);
+
+    pthread_mutex_destroy(&wrt);
 
     return 0;
 }
